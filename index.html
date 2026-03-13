@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Shrek Breakout - Mobile Pro</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            background-color: #111; 
+            overflow: hidden; 
+            touch-action: none; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas { background: #87CEEB; display: block; }
+        
+        /* Меню за край на играта */
+        #menu {
+            position: fixed;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.9);
+            color: white;
+            padding: 40px;
+            text-align: center;
+            border-radius: 20px;
+            display: none;
+            border: 4px solid #A4DE02;
+            z-index: 100;
+            width: 80%;
+        }
+        button#restartBtn {
+            background: #A4DE02;
+            border: none;
+            padding: 15px 40px;
+            font-size: 24px;
+            font-weight: bold;
+            border-radius: 10px;
+            margin-top: 20px;
+            cursor: pointer;
+        }
+
+        /* Контролни стрелки за телефон */
+        .controls {
+            position: fixed;
+            bottom: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 20px;
+            pointer-events: none; /* Да не пречат на канваса, ако не се натискат */
+        }
+        .arrow-btn {
+            width: 80px;
+            height: 80px;
+            background: rgba(255, 255, 255, 0.2);
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 40px;
+            color: white;
+            user-select: none;
+            pointer-events: auto; /* Активираме ги само тях */
+            -webkit-user-select: none;
+        }
+        .arrow-btn:active {
+            background: rgba(164, 222, 2, 0.5);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <h1 id="statusText">КРАЙ НА ИГРАТА</h1>
+        <p id="finalScore" style="font-size: 20px; margin: 10px 0;"></p>
+        <button id="restartBtn" onclick="resetGame()">ИГРАЙ ПАК</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div class="controls">
+        <div class="arrow-btn" id="leftBtn">◀</div>
+        <div class="arrow-btn" id="rightBtn">▶</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const menu = document.getElementById("menu");
+        const statusText = document.getElementById("statusText");
+        const finalScoreText = document.getElementById("finalScore");
+
+        // Променливи за играта
+        let canvasW, canvasH, shrekRadius, paddleW, paddleH, brickW, brickH;
+        let x, y, dx, dy, paddleX, score, bricks, gameRunning;
+        
+        // Настройки на тухлите (повече мишени)
+        const brickCols = 8;
+        const brickRows = 6;
+        const brickGap = 4;
+
+        // Контролни състояния
+        let leftPressed = false;
+        let rightPressed = false;
+
+        const shrekImg = new Image();
+        shrekImg.src = 'shrek.png';
+
+        function init() {
+            canvasW = window.innerWidth;
+            canvasH = window.innerHeight;
+            canvas.width = canvasW;
+            canvas.height = canvasH;
+
+            shrekRadius = Math.min(canvasW, canvasH) * 0.035;
+            paddleW = Math.max(canvasW * 0.25, 100);
+            paddleH = 20;
+            
+            // Изчисляване на размера на тухлите спрямо екрана
+            brickW = (canvasW - (brickGap * (brickCols + 1))) / brickCols;
+            brickH = canvasH * 0.035;
+
+            resetVariables();
+        }
+
+        function resetVariables() {
+            score = 0;
+            gameRunning = true;
+            menu.style.display = "none";
+            
+            x = canvasW / 2;
+            y = canvasH - 150;
+            
+            let speed = canvasW > 600 ? 5 : 4;
+            dx = speed;
+            dy = -speed;
+            paddleX = (canvasW - paddleW) / 2;
+
+            bricks = [];
+            for (let c = 0; c < brickCols; c++) {
+                bricks[c] = [];
+                for (let r = 0; r < brickRows; r++) {
+                    bricks[c][r] = { x: 0, y: 0, status: 1 };
+                }
+            }
+        }
+
+        // --- Управление ---
+
+        // 1. Клавиатура (за компютър)
+        document.addEventListener("keydown", (e) => {
+            if(e.key == "ArrowLeft") leftPressed = true;
+            if(e.key == "ArrowRight") rightPressed = true;
+        });
+        document.addEventListener("keyup", (e) => {
+            if(e.key == "ArrowLeft") leftPressed = false;
+            if(e.key == "ArrowRight") rightPressed = false;
+        });
+
+        // 2. Екранни бутони (за телефон)
+        const lb = document.getElementById("leftBtn");
+        const rb = document.getElementById("rightBtn");
+
+        lb.addEventListener("touchstart", (e) => { e.preventDefault(); leftPressed = true; });
+        lb.addEventListener("touchend", () => leftPressed = false);
+        rb.addEventListener("touchstart", (e) => { e.preventDefault(); rightPressed = true; });
+        rb.addEventListener("touchend", () => rightPressed = false);
+
+        // Също поддържаме движение с мишка/плъзгане за удобство
+        window.addEventListener("mousemove", (e) => {
+            if (!leftPressed && !rightPressed) { // Само ако не ползваме стрелките
+                paddleX = e.clientX - paddleW / 2;
+            }
+        });
+
+        function gameOver(win) {
+            gameRunning = false;
+            menu.style.display = "block";
+            statusText.innerText = win ? "ПОБЕДА! 🧅" : "ШРЕК ПАДНА!";
+            finalScoreText.innerText = "Ударени мишени: " + score;
+        }
+
+        function resetGame() {
+            resetVariables();
+            draw();
+        }
+
+        function draw() {
+            if (!gameRunning) return;
+
+            ctx.clearRect(0, 0, canvasW, canvasH);
+
+            // Рисуване на тухли
+            let bricksLeft = 0;
+            for (let c = 0; c < brickCols; c++) {
+                for (let r = 0; r < brickRows; r++) {
+                    let b = bricks[c][r];
+                    if (b.status === 1) {
+                        bricksLeft++;
+                        b.x = c * (brickW + brickGap) + brickGap;
+                        b.y = r * (brickH + brickGap) + 60;
+                        
+                        // Цветове на тухлите (преливащо зелено)
+                        ctx.fillStyle = `rgb(164, ${200 - (r * 20)}, 2)`;
+                        ctx.fillRect(b.x, b.y, brickW, brickH);
+                        
+                        // Сблъсък с тухла
+                        if (x > b.x && x < b.x + brickW && y > b.y && y < b.y + brickH) {
+                            dy = -dy;
+                            b.status = 0;
+                            score++;
+                        }
+                    }
+                }
+            }
+            if(bricksLeft === 0) gameOver(true);
+
+            // Рисуване на Шрек
+            ctx.drawImage(shrekImg, x - shrekRadius, y - shrekRadius, shrekRadius * 2, shrekRadius * 2);
+
+            // Рисуване на хилка
+            ctx.fillStyle = "#8B4513";
+            ctx.fillRect(paddleX, canvasH - 40, paddleW, paddleH);
+
+            // Резултат
+            ctx.fillStyle = "#000";
+            ctx.font = "bold 18px Arial";
+            ctx.fillText("Мишени: " + score, 20, 40);
+
+            // Движение на хилката
+            if (leftPressed && paddleX > 0) paddleX -= 8;
+            if (rightPressed && paddleX < canvasW - paddleW) paddleX += 8;
+
+            // Ограничаване на хилката в екрана
+            if (paddleX < 0) paddleX = 0;
+            if (paddleX > canvasW - paddleW) paddleX = canvasW - paddleW;
+
+            // Физика на Шрек
+            if (x + dx > canvasW - shrekRadius || x + dx < shrekRadius) dx = -dx;
+            if (y + dy < shrekRadius) dy = -dy;
+            else if (y + dy > canvasH - 40 - shrekRadius) {
+                if (x > paddleX && x < paddleX + paddleW) {
+                    dy = -dy;
+                    // Увеличаване на трудността
+                    dx *= 1.005;
+                    dy *= 1.005;
+                } else if (y > canvasH) {
+                    gameOver(false);
+                }
+            }
+
+            x += dx;
+            y += dy;
+
+            requestAnimationFrame(draw);
+        }
+
+        init();
+        shrekImg.onload = draw;
+        window.addEventListener('resize', init);
+    </script>
+</body>
+</html>
